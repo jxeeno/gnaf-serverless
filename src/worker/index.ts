@@ -15,7 +15,7 @@ import { openGeoIndex } from "./geo.js";
 import { queryOverlays } from "./pmtiles.js";
 import { executeSearch, entryToSla } from "./search.js";
 import type { StreetRow } from "./search.js";
-import { normalizeQuery, isPrecomputedQuery, loadPrecomputedQuery, storePrecomputedQuery, warmShards } from "./warmup.js";
+import { normalizeQuery, isPrecomputedQuery, loadPrecomputedQuery, storePrecomputedQuery, warmShards, warmupWindow } from "./warmup.js";
 
 type Bindings = {
   GNAF_BUCKET: R2Bucket;
@@ -44,8 +44,9 @@ app.use(
 );
 
 app.onError((err, c) => {
+  // Details stay in the logs; callers get a stable message.
   console.error("Unhandled error:", err.message, err.stack);
-  return c.json({ error: err.message }, 500);
+  return c.json({ error: "Internal error" }, 500);
 });
 
 function md5hex(input: string): string {
@@ -105,14 +106,37 @@ async function fetchAddressRecords(
 // Cache TTL for search responses (1 week — data only changes on GNAF version updates)
 const CACHE_TTL = 604800;
 
+const SEARCH_DEFAULT_LIMIT = 10;
+/** Also the number of results precomputed queries store, so any limit can be served from them. */
+const SEARCH_MAX_LIMIT = 50;
+
+/** The search limit as a number, or null when it isn't a positive integer. */
+export function parseSearchLimit(value: string | undefined): number | null {
+  if (value === undefined) return SEARCH_DEFAULT_LIMIT;
+  if (!/^[0-9]+$/.test(value)) return null;
+  const n = Number(value);
+  return n < 1 ? null : Math.min(n, SEARCH_MAX_LIMIT);
+}
+
 /**
  * Cache API key for a response, scoped to the GNAF data version so that a
  * data deploy never serves responses cached from the previous version.
  */
-function responseCacheKey(url: string, gnafVersion: string): Request {
+function responseCacheKey(url: string, gnafVersion: string, overlayConfig?: string): Request {
   const keyUrl = new URL(url);
   keyUrl.searchParams.set("__gnaf_version", gnafVersion);
+  if (overlayConfig !== undefined) keyUrl.searchParams.set("__overlays", overlayConfig);
   return new Request(keyUrl.toString(), { method: "GET" });
+}
+
+/**
+ * Identifies the overlay configuration an address response was built with, so
+ * configuring overlays (or changing which layers are queried) never serves a
+ * response cached under the old configuration.
+ */
+function overlayConfigKey(env: Bindings): string {
+  if (!env.PMTILES_BUCKET || !env.PMTILES_LAYERS) return "none";
+  return md5hex(env.PMTILES_LAYERS).substring(0, 12);
 }
 
 // Health check
@@ -151,6 +175,13 @@ app.get("/api/addresses/search", async (c) => {
     );
   }
 
+  // A negative or non-numeric limit would otherwise reach SQLite, where a
+  // negative LIMIT means no limit at all.
+  const limit = parseSearchLimit(c.req.query("limit"));
+  if (limit === null) {
+    return c.json({ error: `limit must be a whole number from 1 to ${SEARCH_MAX_LIMIT}` }, 400);
+  }
+
   const gnafVersion = await resolveGnafVersion(c.env, c.executionCtx);
 
   // Check CF Cache API first
@@ -160,8 +191,6 @@ app.get("/api/addresses/search", async (c) => {
   if (cachedResponse) {
     return cachedResponse;
   }
-
-  const limit = Math.min(parseInt(c.req.query("limit") ?? "10", 10), 50);
 
   // For short queries, serve from pre-computed R2 data
   const normalized = normalizeQuery(q);
@@ -196,9 +225,12 @@ app.get("/api/addresses/search", async (c) => {
     return response;
   }
 
-  // Full search via D1 + R2
+  // Full search via D1 + R2. A precomputable query that wasn't precomputed is
+  // searched at the maximum limit, because its result is stored for every later
+  // request whatever limit that asks for; this response is trimmed below.
   const result = await executeSearch(
-    q, limit, c.env.SEARCH_DB, c.env.GNAF_BUCKET, gnafVersion, c.executionCtx
+    q, isPrecomputed ? SEARCH_MAX_LIMIT : limit,
+    c.env.SEARCH_DB, c.env.GNAF_BUCKET, gnafVersion, c.executionCtx
   );
 
   if (!result) {
@@ -212,13 +244,19 @@ app.get("/api/addresses/search", async (c) => {
   }
 
   // Lazily store precomputed result in R2 for future requests
+  let body = result.body;
   if (isPrecomputed) {
     c.executionCtx.waitUntil(
       storePrecomputedQuery(c.env.GNAF_BUCKET, gnafVersion, normalized, result.body)
     );
+    body = {
+      ...result.body,
+      streets: result.body.streets.slice(0, limit),
+      addresses: result.body.addresses.slice(0, limit),
+    };
   }
 
-  const response = c.json(result.body, 200, {
+  const response = c.json(body, 200, {
     "Cache-Control": `public, max-age=${CACHE_TTL}`,
     "X-GNAF-Version": gnafVersion,
     "X-D1-Rows-Read": String(result.meta.d1RowsRead),
@@ -348,7 +386,7 @@ app.get("/api/addresses/reverse", async (c) => {
 app.get("/api/addresses/:pid", async (c) => {
   const gnafVersion = await resolveGnafVersion(c.env, c.executionCtx);
   const cache = caches.default;
-  const cacheKey = responseCacheKey(c.req.url, gnafVersion);
+  const cacheKey = responseCacheKey(c.req.url, gnafVersion, overlayConfigKey(c.env));
   const cachedResponse = await cache.match(cacheKey);
   if (cachedResponse) return cachedResponse;
 
@@ -370,22 +408,28 @@ app.get("/api/addresses/:pid", async (c) => {
 
   const body = formatAddressResponse(pid, record);
 
-  // Query PMTiles overlays if configured
+  // Query PMTiles overlays if configured. The cache key covers the overlay
+  // configuration but not the PMTiles files, so a response from a failed lookup
+  // (e.g. before a file is uploaded) isn't cached: it would otherwise lack its
+  // overlay for a week.
+  let overlaysComplete = true;
   if (c.env.PMTILES_BUCKET && c.env.PMTILES_LAYERS) {
     const defaultGeocode = body.geocoding.geocodes.find((g) => g.default) ??
       body.geocoding.geocodes[0];
     if (defaultGeocode) {
       try {
-        const overlays = await queryOverlays(
+        const { overlays, complete } = await queryOverlays(
           c.env.PMTILES_BUCKET,
           c.env.PMTILES_LAYERS,
           defaultGeocode.latitude,
           defaultGeocode.longitude
         );
+        overlaysComplete = complete;
         if (Object.keys(overlays).length > 0) {
           body.overlays = overlays;
         }
       } catch (err) {
+        overlaysComplete = false;
         console.error("PMTiles overlay query failed:", err);
       }
     }
@@ -395,7 +439,9 @@ app.get("/api/addresses/:pid", async (c) => {
     "Cache-Control": `public, max-age=${CACHE_TTL}`,
     "X-GNAF-Version": gnafVersion,
   });
-  c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()));
+  if (overlaysComplete) {
+    c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
   return response;
 });
 
@@ -567,7 +613,7 @@ app.get("/api/streets/:streetId/addresses", async (c) => {
 export default {
   fetch: app.fetch,
   async scheduled(
-    _event: ScheduledEvent,
+    event: ScheduledEvent,
     env: Bindings,
     ctx: ExecutionContext
   ) {
@@ -576,7 +622,7 @@ export default {
     // D1 keepalive — prevents cold connection on next user request
     await env.SEARCH_DB.prepare("SELECT 1").first();
 
-    // Warm all R2 street shard caches
-    await warmShards(env.GNAF_BUCKET, version);
+    // Warm this run's window of R2 street shard caches
+    await warmShards(env.GNAF_BUCKET, version, warmupWindow(event.scheduledTime));
   },
 };

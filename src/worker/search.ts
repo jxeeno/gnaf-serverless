@@ -315,7 +315,7 @@ export async function executeSearch(
     return executeNumberOnlySearch(parseInt(numMatch[1], 10), limit, db, bucket, version, ctx);
   }
 
-  const { numTokens, ftsQuery, streetHint, flatHint, levelHint } = parsed;
+  const { numTokens, ftsQuery, streetHint, flatHint, levelHint, lotHint } = parsed;
 
   const dbSession = db.withSession();
 
@@ -332,9 +332,9 @@ export async function executeSearch(
   // Optimization: when there's only 1 short text token (e.g., "20 W"), skip FTS5 and
   // use a direct street_name LIKE query with num_min/num_max WHERE filters. FTS5
   // prefix scans like W* read hundreds of thousands of rows; a LIKE query on an
-  // indexed column is much cheaper. Number hints > 999 are truncated to the first
-  // 3 digits (e.g., 8012 → 801) to provide a rough range filter without being too
-  // restrictive for large numbers.
+  // indexed column is much cheaper. The number hints filter on the street's
+  // actual address range, so they're bound as typed: truncating 8012 to 801
+  // would drop a street whose range is 8012–8012.
   const useDirectQuery =
     parsed.textTokens.length === 1 && firstTextToken.length < 2;
 
@@ -366,10 +366,6 @@ export async function executeSearch(
   let searchResults: D1Result<StreetRow>;
 
   if (useDirectQuery) {
-    // Truncate hints to first 3 digits for WHERE filter (e.g., 8012 → 801)
-    // This provides a rough range filter without being too restrictive for large numbers
-    const capTo3 = (n: number | null) =>
-      n != null && n > 999 ? parseInt(String(n).substring(0, 3), 10) : n;
     searchResults = await dbSession
       .prepare(
         `SELECT s.id, s.display, s.display_search, s.street_key, s.shard_prefix,
@@ -385,7 +381,7 @@ export async function executeSearch(
          -- table scan defeating the purpose. The FTS path below handles ranking instead.
          LIMIT ?5`
       )
-      .bind(firstTextToken, capTo3(streetHint), capTo3(flatHint ?? levelHint), firstTextToken, streetLimit)
+      .bind(firstTextToken, streetHint, flatHint ?? levelHint, firstTextToken, streetLimit)
       .all<StreetRow>();
   } else {
     searchResults = await dbSession
@@ -459,8 +455,9 @@ export async function executeSearch(
         if (subShardPrefix) {
           addShardFetch(subShardPrefix, `${street.street_key}|${digit}`);
         }
-      } else if (flatHint != null) {
-        // Flat number only (e.g., "unit 3 murray") — need all sub-shards
+      } else if (flatHint != null || lotHint != null) {
+        // Flat or lot number only (e.g., "unit 3 murray", "lot 42 smith st"):
+        // sub-shards are keyed by street number, so the match could be in any.
         addShardFetch(street.shard_prefix, street.street_key);
         for (const [d, prefix] of Object.entries(digitMap)) {
           addShardFetch(prefix, `${street.street_key}|${d}`);
