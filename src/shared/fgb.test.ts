@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { streamSearch } from "flatgeobuf/lib/mjs/packedrtree.js";
 import { ColumnType } from "flatgeobuf/lib/mjs/flat-geobuf/column-type.js";
 import { GeometryType } from "flatgeobuf/lib/mjs/flat-geobuf/geometry-type.js";
-import { readFgbLayout, type ReadRange } from "./fgb.js";
+import { lastIndexedFeatureEnd, readFgbLayout, type ReadRange } from "./fgb.js";
 
 // 234 street-level points around Rhodes NSW, written by the same DuckDB/GDAL
 // path the pipeline uses.
@@ -61,5 +61,44 @@ describe("readFgbLayout", () => {
   it("rejects a file that is not FlatGeobuf", async () => {
     const notFgb: ReadRange = async (_offset, length) => new ArrayBuffer(length);
     await expect(readFgbLayout(notFgb)).rejects.toThrow("Not a FlatGeobuf v3 file");
+  });
+});
+
+function reader(bytes: Uint8Array): ReadRange {
+  return async (offset, length) => {
+    if (offset + length > bytes.byteLength) {
+      throw new Error(`read past end of file: ${offset}+${length}`);
+    }
+    return bytes.slice(offset, offset + length).buffer;
+  };
+}
+
+describe("FlatGeobuf signature", () => {
+  it("rejects a file whose fixed signature bytes are damaged", async () => {
+    const damaged = new Uint8Array(file);
+    damaged[5] = 0; // second "fgb", after the major version
+    await expect(readFgbLayout(reader(damaged))).rejects.toThrow("Not a FlatGeobuf v3 file");
+  });
+
+  it("accepts any patch version in the last signature byte", async () => {
+    const patched = new Uint8Array(file);
+    patched[7] = 1;
+    const { header } = await readFgbLayout(reader(patched));
+    expect(header.featuresCount).toBe(234);
+  });
+});
+
+describe("lastIndexedFeatureEnd", () => {
+  it("ends at the end of a complete file", async () => {
+    const layout = await readFgbLayout(read);
+    expect(await lastIndexedFeatureEnd(read, layout)).toBe(file.byteLength);
+  });
+
+  it("ends past the end of a file truncated inside its last feature", async () => {
+    const truncated = new Uint8Array(file).slice(0, file.byteLength - 10);
+    const layout = await readFgbLayout(reader(truncated));
+    // The header and feature count are unchanged, but the last feature is cut short.
+    expect(layout.header.featuresCount).toBe(234);
+    expect(await lastIndexedFeatureEnd(reader(truncated), layout)).toBeGreaterThan(truncated.byteLength);
   });
 });

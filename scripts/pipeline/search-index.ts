@@ -11,6 +11,7 @@ import {
 } from "./config.js";
 import { readAllRows } from "./shard.js";
 import type { StreetAddressEntry } from "../../src/shared/types.js";
+import { pathToFileURL } from "node:url";
 
 const STREET_SHARDS_DIR = path.join(SHARDS_DIR, "streets");
 
@@ -190,6 +191,8 @@ export async function generateSearchIndex(): Promise<void> {
   await conn.run("SET temp_directory = '/tmp/duckdb_temp'");
 
   await fsp.mkdir(SHARDS_DIR, { recursive: true });
+  // Fresh street shard directory, so shards from an earlier build aren't uploaded
+  await fsp.rm(STREET_SHARDS_DIR, { recursive: true, force: true });
   await fsp.mkdir(STREET_SHARDS_DIR, { recursive: true });
 
   // --- Part 1: Build street entries ---
@@ -294,7 +297,9 @@ export async function generateSearchIndex(): Promise<void> {
   // Create pre-computed table with display_prefix computed in SQL
   // This replaces: toShardRecord() + buildAddressPrefix() per row
   console.log("Creating pre-computed street entries table...");
-  await conn.run(`CREATE TABLE _street_entries AS ${DISPLAY_PREFIX_SQL}`);
+  // Temporary, so a run that stops before the DROP below can't leave it in the
+  // database file and break the next run.
+  await conn.run(`CREATE OR REPLACE TEMP TABLE _street_entries AS ${DISPLAY_PREFIX_SQL}`);
   console.log(`  Pre-computed table created (${elapsed(t0)})`);
 
   // Stream all entries in a single ordered query
@@ -530,7 +535,7 @@ export async function generateSearchIndex(): Promise<void> {
 }
 
 // Allow running directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   generateSearchIndex().catch((err) => {
     console.error(err);
     process.exit(1);

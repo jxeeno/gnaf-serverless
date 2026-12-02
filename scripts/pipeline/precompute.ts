@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import path from "node:path";
 import {
@@ -11,6 +11,7 @@ import { generateShortQueries } from "../../src/shared/precomputed-queries.js";
 import type { StreetAddressEntry } from "../../src/shared/types.js";
 import type { StreetEntry } from "./search-index.js";
 import { SHARDS_DIR } from "./config.js";
+import { pathToFileURL } from "node:url";
 
 const STREET_SHARDS_DIR = path.join(SHARDS_DIR, "streets");
 const PRECOMPUTED_DIR = path.join(SHARDS_DIR, "precomputed");
@@ -463,6 +464,8 @@ export async function precompute(): Promise<void> {
   const t0 = Date.now();
 
   loadStreets();
+  // Fresh directory, so results for queries no longer precomputed aren't uploaded
+  rmSync(PRECOMPUTED_DIR, { recursive: true, force: true });
   mkdirSync(PRECOMPUTED_DIR, { recursive: true });
 
   const queries = generateShortQueries();
@@ -498,7 +501,7 @@ export async function precompute(): Promise<void> {
 }
 
 // Allow running directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   precompute().catch((err) => {
     console.error(err);
     process.exit(1);

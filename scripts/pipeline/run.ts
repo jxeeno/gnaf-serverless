@@ -5,9 +5,17 @@ import { generateSearchIndex } from "./search-index.js";
 import { precompute } from "./precompute.js";
 import { generateGeoIndex } from "./geo-index.js";
 import { upload } from "./upload.js";
+import { SHARD_PARTITION } from "./config.js";
 
 async function main(): Promise<void> {
   const startTime = Date.now();
+
+  // A partitioned shard run doesn't write metadata.json, so the later stages
+  // would use a manifest left by an earlier build (or fail after hours of work).
+  // Partitions are for standalone shard jobs that are combined before upload.
+  if (SHARD_PARTITION) {
+    throw new Error("SHARD_PARTITION is set: pipeline:run builds a whole release. Run partitions with pipeline:shard instead.");
+  }
 
   console.log("=== GNAF Pipeline ===\n");
 

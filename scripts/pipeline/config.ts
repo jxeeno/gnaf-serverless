@@ -4,10 +4,16 @@ export const CKAN_BASE = "https://data.gov.au/data/api/3/action";
 export const GNAF_PACKAGE_ID = "geocoded-national-address-file-g-naf";
 
 export const DATUM = process.env.GNAF_DATUM ?? "GDA2020";
-export const SHARD_PREFIX_LENGTH = parseInt(
-  process.env.SHARD_PREFIX_LENGTH ?? "3",
-  10
-);
+export function parseShardPrefixLength(value: string | undefined): number {
+  const raw = value ?? "3";
+  // An MD5 hex digest has 32 characters; 0 would put every record under ""
+  if (!/^[0-9]+$/.test(raw) || Number(raw) < 1 || Number(raw) > 32) {
+    throw new Error(`SHARD_PREFIX_LENGTH must be an integer from 1 to 32, got "${raw}"`);
+  }
+  return Number(raw);
+}
+
+export const SHARD_PREFIX_LENGTH = parseShardPrefixLength(process.env.SHARD_PREFIX_LENGTH);
 
 /** When set (e.g. "0"–"f"), only process shard prefixes starting with this hex digit */
 export const SHARD_PARTITION = process.env.SHARD_PARTITION ?? "";

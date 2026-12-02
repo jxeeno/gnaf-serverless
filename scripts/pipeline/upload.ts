@@ -19,6 +19,7 @@ import {
   LOTDP_SHARDS_DIR,
   SKIP_LATEST_POINTER,
 } from "./config.js";
+import { pathToFileURL } from "node:url";
 
 function createS3Client(): S3Client {
   if (!S3_ENDPOINT || !S3_ACCESS_KEY_ID || !S3_SECRET_ACCESS_KEY) {
@@ -97,6 +98,28 @@ async function uploadDirectory(
 }
 
 /**
+ * Fail before anything is uploaded if a shard directory is missing or empty.
+ * uploadDirectory only warns, so without this a build missing (say) its address
+ * shards would publish its metadata and move gnaf/latest.json to it.
+ */
+export async function checkShardDirectories(dirs: Record<string, string>): Promise<void> {
+  const problems: string[] = [];
+  for (const [name, dir] of Object.entries(dirs)) {
+    let entries: string[];
+    try {
+      entries = (await fsp.readdir(dir)).filter((e) => !e.startsWith("."));
+    } catch {
+      problems.push(`${name} (${dir} is missing)`);
+      continue;
+    }
+    if (entries.length === 0) problems.push(`${name} (${dir} is empty)`);
+  }
+  if (problems.length > 0) {
+    throw new Error(`Refusing to upload an incomplete build: ${problems.join(", ")}`);
+  }
+}
+
+/**
  * Fail before anything is uploaded if metadata.json advertises a geo index that
  * isn't here to go with it — otherwise the new version would point the Worker at
  * a file that doesn't exist. Returns the local path of the index, if any.
@@ -149,20 +172,26 @@ async function uploadGeoIndex(client: S3Client, localPath: string, s3Key: string
 }
 
 export async function upload(): Promise<void> {
-  // Read metadata to get version
+  // Read the manifest once. The same bytes are validated, decide the object
+  // prefix and are published at the end, even if the file changes meanwhile.
   const metadataPath = path.join(SHARDS_DIR, "metadata.json");
-  const metadata: ShardMetadata = JSON.parse(
-    await fsp.readFile(metadataPath, "utf-8")
-  );
+  const metadataBytes = await fsp.readFile(metadataPath);
+  const metadata: ShardMetadata = JSON.parse(metadataBytes.toString("utf-8"));
   const version = metadata.version;
 
   console.log(`Uploading GNAF ${version} to S3...`);
+  const streetShardsDir = path.join(SHARDS_DIR, "streets");
+  const precomputedDir = path.join(SHARDS_DIR, "precomputed");
+  await checkShardDirectories({
+    addresses: ADDRESS_SHARDS_DIR,
+    lotdp: LOTDP_SHARDS_DIR,
+    streets: streetShardsDir,
+    precomputed: precomputedDir,
+  });
   const geoPath = await checkGeoIndex(metadata.geo);
   const client = createS3Client();
 
   // Upload address, lot/DP, and street shards in parallel
-  const streetShardsDir = path.join(SHARDS_DIR, "streets");
-  const precomputedDir = path.join(SHARDS_DIR, "precomputed");
   console.log("Uploading address, lot/DP, street shards, and precomputed queries...");
   const [addressCount, lotdpCount, streetCount, precomputedCount] = await Promise.all([
     uploadDirectory(client, ADDRESS_SHARDS_DIR, `gnaf/${version}/addresses`, "application/json", "gzip"),
@@ -180,11 +209,13 @@ export async function upload(): Promise<void> {
 
   // Upload metadata
   console.log("Uploading metadata...");
-  await uploadFile(
-    client,
-    metadataPath,
-    `gnaf/${version}/metadata.json`,
-    "application/json"
+  await client.send(
+    new PutObjectCommand({
+      Bucket: S3_BUCKET,
+      Key: `gnaf/${version}/metadata.json`,
+      Body: metadataBytes,
+      ContentType: "application/json",
+    })
   );
 
   // Update latest pointer (skipped for test builds so they never become the default)
@@ -206,7 +237,7 @@ export async function upload(): Promise<void> {
 }
 
 // Allow running directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   upload().catch((err) => {
     console.error(err);
     process.exit(1);

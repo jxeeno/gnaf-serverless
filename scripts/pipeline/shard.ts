@@ -12,6 +12,7 @@ import {
   SHARD_PARTITION,
   DATUM,
 } from "./config.js";
+import { pathToFileURL } from "node:url";
 
 /** Convert a nullable value to undefined (for JSON omission) */
 function n<T>(val: T | null | undefined): T | undefined {
@@ -217,6 +218,19 @@ function elapsed(startMs: number): string {
   return s >= 60 ? `${(s / 60) | 0}m ${s % 60}s` : `${s}s`;
 }
 
+/** Empty a shard directory, or only the files for one partition's prefixes. */
+export async function clearShardOutput(dir: string, partition: string): Promise<void> {
+  if (!partition) {
+    await fsp.rm(dir, { recursive: true, force: true });
+    await fsp.mkdir(dir, { recursive: true });
+    return;
+  }
+  await fsp.mkdir(dir, { recursive: true });
+  for (const name of await fsp.readdir(dir)) {
+    if (name.startsWith(partition)) await fsp.rm(path.join(dir, name), { force: true });
+  }
+}
+
 export async function shard(): Promise<void> {
   const t0 = Date.now();
   console.log(`Opening DuckDB at ${DUCKDB_PATH}...`);
@@ -227,9 +241,11 @@ export async function shard(): Promise<void> {
   await conn.run("SET memory_limit = '3GB'");
   await conn.run("SET temp_directory = '/tmp/duckdb_temp'");
 
-  // Create output directories
-  await fsp.mkdir(ADDRESS_SHARDS_DIR, { recursive: true });
-  await fsp.mkdir(LOTDP_SHARDS_DIR, { recursive: true });
+  // Start from empty output directories, so a prefix written by an earlier
+  // build (and absent from this one) isn't uploaded under the new version. A
+  // partition clears only its own prefixes: the others belong to other jobs.
+  await clearShardOutput(ADDRESS_SHARDS_DIR, SHARD_PARTITION);
+  await clearShardOutput(LOTDP_SHARDS_DIR, SHARD_PARTITION);
 
   // Count total addresses
   console.log("Counting addresses...");
@@ -407,7 +423,7 @@ export async function shard(): Promise<void> {
 }
 
 // Allow running directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   shard().catch((err) => {
     console.error(err);
     process.exit(1);
