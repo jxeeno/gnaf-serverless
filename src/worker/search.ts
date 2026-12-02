@@ -110,8 +110,14 @@ export interface SearchResponse {
   meta: SearchMeta;
 }
 
+/** The street fields entryToSla reads. */
+export type SlaStreetFields = Pick<
+  StreetRow,
+  "street_name" | "street_type" | "street_suffix" | "locality_name" | "state" | "postcode"
+>;
+
 /** Reconstruct SLA from a compact street shard entry and street metadata */
-export function entryToSla(entry: StreetAddressEntry, street: StreetRow): string {
+export function entryToSla(entry: StreetAddressEntry, street: SlaStreetFields): string {
   return reconstructSla(
     entry.d,
     street.street_name,

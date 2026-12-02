@@ -583,7 +583,7 @@ app.get("/api/streets/:streetId/addresses", async (c) => {
     for (const entry of entries) {
       addresses.push({
         p: entry.p,
-        s: entryToSla(entry, street as unknown as StreetRow),
+        s: entryToSla(entry, street),
         n: entry.n,
         l: entry.l,
         f: entry.f,
