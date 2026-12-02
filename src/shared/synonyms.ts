@@ -142,8 +142,8 @@ const _synonyms: Record<string, string[]> = {
  * Maps each informal abbreviation to a GNAF term it's equivalent to.
  * The alias is added to the existing synonym group for that term.
  */
-const INFORMAL_ALIASES: [string, string][] = [
-  // Street types — Australia Post / common usage
+// Street types — Australia Post / common usage
+const INFORMAL_STREET_TYPE_ALIASES: [string, string][] = [
   ["AVE", "AVENUE"],
   ["CRES", "CRESCENT"],
   ["BLVD", "BOULEVARD"],
@@ -157,11 +157,19 @@ const INFORMAL_ALIASES: [string, string][] = [
   ["SQR", "SQUARE"],
   ["CIRC", "CIRCUIT"],
   ["RDG", "RIDGE"],
-  // Flat types
+];
+
+// Flat types
+const INFORMAL_FLAT_ALIASES: [string, string][] = [
   ["U", "UNIT"],
   ["UN", "UNIT"],
   ["FLT", "FLAT"],
   ["STE", "SUITE"],
+];
+
+const INFORMAL_ALIASES: [string, string][] = [
+  ...INFORMAL_STREET_TYPE_ALIASES,
+  ...INFORMAL_FLAT_ALIASES,
 ];
 
 // Add informal aliases into existing synonym groups
@@ -201,15 +209,12 @@ for (const [abbrev, full] of STREET_SUFFIX_PAIRS) {
     ABBREVIATION_TO_FULL[ua] = uf;
   }
 }
-for (const [alias, target] of INFORMAL_ALIASES) {
+// Every informal street-type alias resolves to its street type, including
+// types with no GNAF abbreviation pair (LN → LANE), which the index stores in full.
+for (const [alias, target] of INFORMAL_STREET_TYPE_ALIASES) {
   const ua = alias.toUpperCase();
-  const ut = target.toUpperCase();
   if (!ABBREVIATION_TO_FULL[ua]) {
-    // If target is a full form (first element of a pair), map alias directly
-    const isFullForm = STREET_TYPE_PAIRS.some(([f]) => f.toUpperCase() === ut);
-    if (isFullForm) {
-      ABBREVIATION_TO_FULL[ua] = ut;
-    }
+    ABBREVIATION_TO_FULL[ua] = target.toUpperCase();
   }
 }
 
@@ -219,8 +224,8 @@ for (const [alias, target] of INFORMAL_ALIASES) {
  * appear in the street display column.
  */
 export const FLAT_LEVEL_KEYWORDS: Set<string> = new Set([
-  "UNIT", "U", "UN", // UNIT + informal aliases
-  "FLAT", "FLT",     // FLAT + informal alias
+  "UNIT", "FLAT",
+  ...INFORMAL_FLAT_ALIASES.flat(), // U, UN, FLT, STE and what they stand for
   ...FLAT_TYPE_PAIRS.flat(),
   ...LEVEL_TYPE_PAIRS.flat(),
 ]);
@@ -239,7 +244,7 @@ export const LOT_KEYWORDS: Set<string> = new Set(["LOT"]);
 
 /** Keywords that specifically indicate a flat/unit (as opposed to a level) */
 export const FLAT_KEYWORDS: Set<string> = new Set([
-  "UNIT", "U", "UN",
-  "FLAT", "FLT",
+  "UNIT", "FLAT",
+  ...INFORMAL_FLAT_ALIASES.flat(),
   ...FLAT_TYPE_PAIRS.flat(),
 ]);

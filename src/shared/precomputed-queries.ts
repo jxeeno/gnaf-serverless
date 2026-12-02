@@ -55,7 +55,17 @@ export function isPrecomputedQuery(normalized: string): boolean {
   return false;
 }
 
-/** Normalize a query string: trim, collapse whitespace, strip non-alphanumeric (except spaces), lowercase */
+/**
+ * Normalize a query string for the precomputed lookup: lowercase, with the
+ * separators the live parser splits tokens on (hyphens, commas, slashes) turned
+ * into spaces before any other punctuation is dropped. Otherwise "r,d" (two
+ * terms) would share the key "rd" (one term, which expands to ROAD).
+ */
 export function normalizeQuery(q: string): string {
-  return q.trim().replace(/[^a-zA-Z0-9\s]/g, "").replace(/\s+/g, " ").toLowerCase();
+  return q
+    .replace(/[-,/]/g, " ")
+    .replace(/[^a-zA-Z0-9\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
 }
