@@ -74,6 +74,14 @@ export function parseSearchQuery(q: string): ParsedQuery | null {
   // notation ("B/5 MURRAY") the leading letters are the flat identifier, not BASEMENT.
   const hasAlphaFlatNotation = /^\s*[A-Z]{1,3}\d*\s*[/,]\s*\d/i.test(q);
   const isFlatId = (t: string) => /^[A-Z]$|^[A-Z]{1,3}\d+$/.test(t);
+  // A lot identifier after LOT: digits with an optional alphanumeric prefix and
+  // suffix, as G-NAF records them ("12", "12A", "12AB", "A12").
+  const isLotId = (t: string) => /^[A-Z]{0,2}\d{1,5}[A-Z]{0,2}$/.test(t);
+  const lotIdIndices = new Set<number>();
+  allTokens.forEach((t, i) => {
+    const next = allTokens[i + 1];
+    if (LOT_KEYWORDS.has(t) && next != null && !isNum(next) && isLotId(next)) lotIdIndices.add(i + 1);
+  });
   const keywordIndices = new Set<number>();
   allTokens.forEach((t, i) => {
     if (!FLAT_LEVEL_KEYWORDS.has(t)) return;
@@ -91,7 +99,9 @@ export function parseSearchQuery(q: string): ParsedQuery | null {
   // stripped as before, and the prefix-search fallback below decides.
   const onlyKeywords = rawTextTokens.every((t) => FLAT_LEVEL_KEYWORDS.has(t));
   let textTokens = allTokens.filter(
-    (t, i) => !isNum(t) && !keywordIndices.has(i) && !(onlyKeywords && FLAT_LEVEL_KEYWORDS.has(t))
+    (t, i) =>
+      !isNum(t) && !keywordIndices.has(i) && !lotIdIndices.has(i) &&
+      !(onlyKeywords && FLAT_LEVEL_KEYWORDS.has(t))
   );
   const keywordsWereStripped = textTokens.length < rawTextTokens.length;
   if (textTokens.length === 0 && rawTextTokens.length > 0 &&
@@ -152,7 +162,7 @@ export function parseSearchQuery(q: string): ParsedQuery | null {
     const tok = allTokens[i];
     if (LOT_KEYWORDS.has(tok)) {
       const next = i + 1 < allTokens.length ? allTokens[i + 1] : null;
-      if (next && isNum(next)) {
+      if (next && (isNum(next) || lotIdIndices.has(i + 1))) {
         keywordLotNum = next;
         pairedNumIndices.add(i + 1);
       }
@@ -186,7 +196,8 @@ export function parseSearchQuery(q: string): ParsedQuery | null {
   let lotDisplayHint: string | null = null;
 
   if (keywordLotNum != null) {
-    lotHint = parseNum(keywordLotNum);
+    // The numeric part, for the indexed lot; the whole identifier for display matching
+    lotHint = parseInt(keywordLotNum.match(/\d+/)![0], 10);
     lotDisplayHint = keywordLotNum;
   }
 
@@ -314,14 +325,15 @@ export function scoreAddress(
   // address on that street — so it settles the score before the street-number
   // rules get a say.
   if (lotHint != null) {
-    // The indexed lot covers every address that has one, including those shown
-    // by their street number; the display check catches alphanumeric lots
-    // ("12A"), which are not indexed because they are not integers.
-    if (entry.lt != null && entry.lt === lotHint) {
-      return 200;
-    }
+    // The indexed lot holds only the numeric part, so 12, 12A and 12B all
+    // index as 12. For an alphanumeric lot ("12A") only the display can confirm
+    // the whole identifier; a numeric-only match ranks below it.
+    const lotIsAlphanumeric = lotDisplayHint != null && !/^\d+$/.test(lotDisplayHint);
     if (lotDisplayHint != null && displayLotMatches(lotDisplayHint)) {
       return 200;
+    }
+    if (entry.lt != null && entry.lt === lotHint) {
+      return lotIsAlphanumeric ? 120 : 200;
     }
     // An indexed lot that differs is a real mismatch, not missing data.
     if (entry.lt != null) {
@@ -374,9 +386,12 @@ export function scoreAddress(
   const hasSubAddrHint = flatHint != null || levelHint != null;
 
   type HintState = "match" | "neutral" | "mismatch";
+  // An alphanumeric flat ("A1") must match in full: B1 has the same flat number.
+  const flatIdIsAlpha = flatDisplayHint != null && /[A-Z]/.test(flatDisplayHint);
   const flatState: HintState =
     flatHint == null ? "match" :
-    entryFlat === flatHint ? "match" :
+    entryFlat === flatHint
+      ? (flatIdIsAlpha && entry.d && !displayHasFlat(flatDisplayHint!) ? "mismatch" : "match") :
     entryFlat == null ? "neutral" : "mismatch";
   const levelState: HintState =
     levelHint == null ? "match" :
@@ -452,6 +467,11 @@ export function scoreAddress(
     }
     if (entry.n != null && entry.n === flatHint) {
       return 50; // Could be a street number too
+    }
+  } else if (levelHint != null) {
+    // Level only (e.g., "level 10 york"): an exact level beats a substring match
+    if (entry.l === levelHint) {
+      return 80;
     }
   }
 
@@ -690,6 +710,15 @@ export function computeHighlightRanges(
         idx = found + num.length;
       }
     }
+  }
+
+  // A number typed in full as the postcode ("murray 2163") highlights it. Only
+  // an exact match: a street number such as 2 shouldn't light up 2163.
+  const postcodePos = components.postcode
+    ? componentPositions.find((c) => c.value === components.postcode)
+    : undefined;
+  if (postcodePos && numTokens.includes(components.postcode!)) {
+    ranges.push([postcodePos.start, postcodePos.end]);
   }
 
   if (ranges.length === 0) return [];

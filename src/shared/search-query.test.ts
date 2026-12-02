@@ -728,14 +728,14 @@ describe("scoreAddress", () => {
       ).toBe(200);
     });
 
-    it("same integer flat but different alpha prefix → 200", () => {
-      // B1 also has f=1, so integer matching gives 200
+    it("same integer flat but different alpha prefix → 90", () => {
+      // B1 also has f=1, but the query asked for A1: the street matches, the unit doesn't
       expect(
         scoreAddress(
           entry({ n: 173, f: 1, d: "UNIT B1, JAMES COURT BLK B, 173" }),
           parsed
         )
-      ).toBe(200);
+      ).toBe(90);
     });
 
     it("street match, different flat → 90", () => {
@@ -1258,6 +1258,7 @@ describe("computeHighlightRanges", () => {
     const display = "MURRAY RD, VILLAWOOD, NSW, 2163";
     const ranges = computeHighlightRanges(display, baseComponents, "murray 2163");
     expect(ranges).toContainEqual([0, 6]); // MURRAY
+    expect(ranges).toContainEqual([27, 31]); // 2163
   });
 
   it("highlights street suffix via synonym match (NORTH typed as N)", () => {
@@ -1481,5 +1482,37 @@ describe("token positions", () => {
     const r = parseSearchQuery("unit 5 5 murray st")!;
     expect(r.flatHint).toBe(5);
     expect(r.streetHint).toBe(5);
+  });
+});
+
+describe("lot, unit and level scoring", () => {
+  const base = { sn: "LORNE" } as never;
+  const entry = (e: Partial<StreetAddressEntry>) => ({ ...(base as object), ...e }) as StreetAddressEntry;
+
+  it("keeps a multi-letter lot identifier out of the street query", () => {
+    const r = parseSearchQuery("lot 12ab lorne st")!;
+    expect(r.ftsQuery).not.toContain("12AB");
+    expect(r.lotDisplayHint).toBe("12AB");
+    expect(r.lotHint).toBe(12);
+  });
+
+  it("ranks the full alphanumeric lot above a lot with the same number", () => {
+    const parsed = parseSearchQuery("lot 12a lorne st")!;
+    const exact = scoreAddress(entry({ lt: 12, d: "LOT 12A" }), parsed);
+    const numberOnly = scoreAddress(entry({ lt: 12, d: "LOT 12" }), parsed);
+    expect(exact).toBe(200);
+    expect(numberOnly).toBeLessThan(exact);
+  });
+
+  it("still gives a plain lot number an exact match on the indexed lot", () => {
+    const parsed = parseSearchQuery("lot 12 lorne st")!;
+    expect(scoreAddress(entry({ lt: 12, n: 78, d: "78" }), parsed)).toBe(200);
+  });
+
+  it("scores an exact level above a substring match when there's no street number", () => {
+    const parsed = parseSearchQuery("level 10 york")!;
+    const level = scoreAddress(entry({ l: 10, n: 99, d: "LEVEL 10, 99" }), parsed);
+    const substring = scoreAddress(entry({ n: 110, d: "110" }), parsed);
+    expect(level).toBeGreaterThan(substring);
   });
 });
