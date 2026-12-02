@@ -32,8 +32,9 @@ export async function readFgbLayout(read: ReadRange): Promise<FgbLayout> {
   const magicLength = magicbytes.length;
   const start = new Uint8Array(await read(0, magicLength + SIZE_PREFIX_LEN));
 
-  // The first three bytes spell "fgb"; the fourth is the major version.
-  if (!magicbytes.subarray(0, 4).every((b, i) => start[i] === b)) {
+  // "fgb", the major version, then "fgb" again. The eighth byte is the patch
+  // version, which any v3 reader accepts.
+  if (!magicbytes.subarray(0, 7).every((b, i) => start[i] === b)) {
     throw new Error("Not a FlatGeobuf v3 file");
   }
 
@@ -56,4 +57,24 @@ export async function readFgbLayout(read: ReadRange): Promise<FgbLayout> {
     header.indexNodeSize > 0 ? calcTreeSize(header.featuresCount, header.indexNodeSize) : 0;
 
   return { header, treeOffset, treeLength, featuresOffset: treeOffset + treeLength };
+}
+
+/** Bytes per packed R-tree node: four float64 bounds and a uint64 offset. */
+const NODE_ITEM_BYTES = 40;
+
+/**
+ * Byte offset where the last indexed feature ends. Features are written in
+ * index order, so the last leaf node (the tree's final node) points at the
+ * last feature. A file truncated inside that feature fails this check even if
+ * its header and feature count look right.
+ */
+export async function lastIndexedFeatureEnd(read: ReadRange, layout: FgbLayout): Promise<number> {
+  const { header, treeOffset, treeLength, featuresOffset } = layout;
+  if (header.indexNodeSize === 0 || header.featuresCount === 0 || treeLength < NODE_ITEM_BYTES) {
+    throw new Error("FlatGeobuf file has no spatial index to locate its features");
+  }
+  const node = new DataView(await read(treeOffset + treeLength - NODE_ITEM_BYTES, NODE_ITEM_BYTES));
+  const featureOffset = featuresOffset + Number(node.getBigUint64(32, true));
+  const featureLength = new DataView(await read(featureOffset, 4)).getUint32(0, true);
+  return featureOffset + 4 + featureLength;
 }
