@@ -4,12 +4,12 @@ import { AddressDetail } from "../components/AddressDetail";
 import { Container, StatePanel } from "../components/blade";
 import type { AddressResponse } from "../../shared/types";
 
-export const Route = createFileRoute("/lotdp/$lotdpId")({
+export const Route = createFileRoute("/lotdp/$")({
   component: LotDpPage,
 });
 
 function LotDpPage() {
-  const { lotdpId } = Route.useParams();
+  const { _splat: lotdpId = "" } = Route.useParams();
   // The last lookup's outcome and the page being viewed, each tagged with the
   // LPID it was for, so a new LPID starts loading on its first page without
   // the effect setting state synchronously.
