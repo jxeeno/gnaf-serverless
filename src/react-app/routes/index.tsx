@@ -256,7 +256,7 @@ function IndexPage() {
       return;
     }
     if (lane === "lpid") {
-      navigate({ to: "/lotdp/$lotdpId", params: { lotdpId: trimmed } });
+      navigate({ to: "/lotdp/$", params: { _splat: trimmed } });
       return;
     }
     const item = dropdownItems[activeIndex >= 0 ? activeIndex : 0];

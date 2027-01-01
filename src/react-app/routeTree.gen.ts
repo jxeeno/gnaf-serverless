@@ -10,7 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as LotdpLotdpIdRouteImport } from './routes/lotdp.$lotdpId'
+import { Route as LotdpSplatRouteImport } from './routes/lotdp.$'
 import { Route as AddressGnafIdRouteImport } from './routes/address.$gnafId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -18,9 +18,9 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const LotdpLotdpIdRoute = LotdpLotdpIdRouteImport.update({
-  id: '/lotdp/$lotdpId',
-  path: '/lotdp/$lotdpId',
+const LotdpSplatRoute = LotdpSplatRouteImport.update({
+  id: '/lotdp/$',
+  path: '/lotdp/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AddressGnafIdRoute = AddressGnafIdRouteImport.update({
@@ -32,31 +32,31 @@ const AddressGnafIdRoute = AddressGnafIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/address/$gnafId': typeof AddressGnafIdRoute
-  '/lotdp/$lotdpId': typeof LotdpLotdpIdRoute
+  '/lotdp/$': typeof LotdpSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/address/$gnafId': typeof AddressGnafIdRoute
-  '/lotdp/$lotdpId': typeof LotdpLotdpIdRoute
+  '/lotdp/$': typeof LotdpSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/address/$gnafId': typeof AddressGnafIdRoute
-  '/lotdp/$lotdpId': typeof LotdpLotdpIdRoute
+  '/lotdp/$': typeof LotdpSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/address/$gnafId' | '/lotdp/$lotdpId'
+  fullPaths: '/' | '/address/$gnafId' | '/lotdp/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/address/$gnafId' | '/lotdp/$lotdpId'
-  id: '__root__' | '/' | '/address/$gnafId' | '/lotdp/$lotdpId'
+  to: '/' | '/address/$gnafId' | '/lotdp/$'
+  id: '__root__' | '/' | '/address/$gnafId' | '/lotdp/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AddressGnafIdRoute: typeof AddressGnafIdRoute
-  LotdpLotdpIdRoute: typeof LotdpLotdpIdRoute
+  LotdpSplatRoute: typeof LotdpSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -68,11 +68,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/lotdp/$lotdpId': {
-      id: '/lotdp/$lotdpId'
-      path: '/lotdp/$lotdpId'
-      fullPath: '/lotdp/$lotdpId'
-      preLoaderRoute: typeof LotdpLotdpIdRouteImport
+    '/lotdp/$': {
+      id: '/lotdp/$'
+      path: '/lotdp/$'
+      fullPath: '/lotdp/$'
+      preLoaderRoute: typeof LotdpSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/address/$gnafId': {
@@ -88,7 +88,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AddressGnafIdRoute: AddressGnafIdRoute,
-  LotdpLotdpIdRoute: LotdpLotdpIdRoute,
+  LotdpSplatRoute: LotdpSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
