@@ -10,22 +10,22 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as LotdpSplatRouteImport } from './routes/lotdp.$'
 import { Route as AddressGnafIdRouteImport } from './routes/address.$gnafId'
+import { Route as LotdpSplatRouteImport } from './routes/lotdp.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const LotdpSplatRoute = LotdpSplatRouteImport.update({
-  id: '/lotdp/$',
-  path: '/lotdp/$',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const AddressGnafIdRoute = AddressGnafIdRouteImport.update({
   id: '/address/$gnafId',
   path: '/address/$gnafId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LotdpSplatRoute = LotdpSplatRouteImport.update({
+  id: '/lotdp/$',
+  path: '/lotdp/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -68,18 +68,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/lotdp/$': {
-      id: '/lotdp/$'
-      path: '/lotdp/$'
-      fullPath: '/lotdp/$'
-      preLoaderRoute: typeof LotdpSplatRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/address/$gnafId': {
       id: '/address/$gnafId'
       path: '/address/$gnafId'
       fullPath: '/address/$gnafId'
       preLoaderRoute: typeof AddressGnafIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/lotdp/$': {
+      id: '/lotdp/$'
+      path: '/lotdp/$'
+      fullPath: '/lotdp/$'
+      preLoaderRoute: typeof LotdpSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
