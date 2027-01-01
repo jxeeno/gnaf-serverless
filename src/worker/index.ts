@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { formatAddressResponse } from "../shared/address-format.js";
 import type { ReverseGeocodeResult, ShardMetadata, ShardRecord } from "../shared/types.js";
-import { SearchAreaTooLargeError, type ReadCounter } from "../shared/reverse-geocode.js";
+import { SearchAreaTooLargeError, mapLimit, type ReadCounter } from "../shared/reverse-geocode.js";
 import {
   fetchAddressShard,
   fetchLotDpShard,
@@ -63,6 +63,9 @@ function getShardPrefixLength(env: Bindings): number {
   return parseInt(env.SHARD_PREFIX_LENGTH ?? "3", 10);
 }
 
+/** Address shards held in memory at once by fetchAddressRecords. */
+const ADDRESS_SHARD_CONCURRENCY = 6;
+
 /**
  * Look up the records for a list of PIDs, fetching each address shard once.
  *
@@ -87,19 +90,24 @@ async function fetchAddressRecords(
     group.push(pid);
   }
 
-  const shardEntries = Array.from(pidsByShardPrefix.entries());
-  const shardResults = await Promise.all(
-    shardEntries.map(([prefix]) => fetchAddressShard(env.GNAF_BUCKET, version, prefix, ctx))
-  );
-
-  const records: Array<[string, ShardRecord]> = [];
-  shardEntries.forEach(([, shardPids], i) => {
-    for (const pid of shardPids) {
-      const record = shardResults[i][pid];
-      if (record) records.push([pid, record]);
+  // A parsed address shard is several MB, and a large parcel (e.g. a strata
+  // plan) can spread its addresses over 100+ shards. Load a few at a time and
+  // keep only the wanted records, so whole shards can be freed as we go.
+  // Loading them all at once exceeds the Worker's 128 MB memory limit.
+  const shardRecords = await mapLimit(
+    Array.from(pidsByShardPrefix.entries()),
+    ADDRESS_SHARD_CONCURRENCY,
+    async ([prefix, shardPids]) => {
+      const shard = await fetchAddressShard(env.GNAF_BUCKET, version, prefix, ctx);
+      const found: Array<[string, ShardRecord]> = [];
+      for (const pid of shardPids) {
+        const record = shard[pid];
+        if (record) found.push([pid, record]);
+      }
+      return found;
     }
-  });
-  return records;
+  );
+  return shardRecords.flat();
 }
 
 // Cache TTL for search responses (1 week — data only changes on GNAF version updates)
