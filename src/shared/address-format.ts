@@ -1,6 +1,19 @@
 import type { ShardRecord, AddressResponse } from "./types.js";
 
 /**
+ * Whether the record has a flat or a level. G-NAF allows each part (type,
+ * prefix, number, suffix) on its own, so a flat recorded only as prefix "A"
+ * still counts. Shared by the display and structured forms so they agree.
+ */
+function hasFlat(r: ShardRecord): boolean {
+  return r.ftc != null || r.fn != null || !!r.fnp || !!r.fns;
+}
+
+function hasLevel(r: ShardRecord): boolean {
+  return r.ltc != null || r.lvn != null || !!r.lnp || !!r.lns;
+}
+
+/**
  * Build multi-line address (MLA) from structured components.
  * Matches addressr logic: level, flat, building name each get own line,
  * merged if >3 lines before street + locality.
@@ -9,7 +22,7 @@ function buildMla(r: ShardRecord): string[] {
   const lines: string[] = [];
 
   // Level line
-  if (r.ltc != null || r.lvn != null) {
+  if (hasLevel(r)) {
     const levelStr = [
       r.ltn ?? "",
       " ",
@@ -23,7 +36,7 @@ function buildMla(r: ShardRecord): string[] {
   }
 
   // Flat line
-  if (r.ftc != null || r.fn != null) {
+  if (hasFlat(r)) {
     const flatStr = [
       r.ftn ?? "",
       " ",
@@ -75,12 +88,12 @@ function buildMla(r: ShardRecord): string[] {
  * Only generated when flat exists. Uses compact notation (e.g. "1/19 MURRAY RD").
  */
 function buildSmla(r: ShardRecord): string[] | undefined {
-  if (r.ftc == null && r.fn == null) return undefined;
+  if (!hasFlat(r)) return undefined;
 
   const lines: string[] = [];
 
   // Level line (compact: code directly concatenated)
-  if (r.ltc != null || r.lvn != null) {
+  if (hasLevel(r)) {
     const levelStr = [
       r.ltc ?? "",
       r.lnp ?? "",
@@ -124,7 +137,7 @@ export function buildAddressPrefix(r: ShardRecord): string {
   const lines: string[] = [];
 
   // Level line
-  if (r.ltc != null || r.lvn != null) {
+  if (hasLevel(r)) {
     const levelStr = [
       r.ltn ?? "",
       " ",
@@ -138,7 +151,7 @@ export function buildAddressPrefix(r: ShardRecord): string {
   }
 
   // Flat line
-  if (r.ftc != null || r.fn != null) {
+  if (hasFlat(r)) {
     const flatStr = [
       r.ftn ?? "",
       " ",
@@ -233,7 +246,7 @@ export function formatAddressResponse(
     if (r.ls) structured.lotNumber.suffix = r.ls;
   }
 
-  if (r.ftc != null || r.fn != null) {
+  if (hasFlat(r)) {
     structured.flat = {
       type: { code: r.ftc ?? "", name: r.ftn ?? "" },
     };
@@ -242,7 +255,7 @@ export function formatAddressResponse(
     if (r.fns) structured.flat.suffix = r.fns;
   }
 
-  if (r.ltc != null || r.lvn != null) {
+  if (hasLevel(r)) {
     structured.level = {
       type: { code: r.ltc ?? "", name: r.ltn ?? "" },
     };

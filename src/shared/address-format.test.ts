@@ -94,3 +94,29 @@ describe("formatAddressResponse primary/secondary links", () => {
     ]);
   });
 });
+
+describe("formatAddressResponse flat and level parts on their own", () => {
+  it("keeps a flat recorded only as a prefix", () => {
+    const res = formatAddressResponse("GANSW3", { ...base, fnp: "A" });
+    expect(res.sla).toContain("A");
+    expect(res.structured.flat?.prefix).toBe("A");
+  });
+
+  it("keeps a level recorded only as a suffix", () => {
+    const res = formatAddressResponse("GANSW4", { ...base, lns: "M" });
+    expect(res.structured.level?.suffix).toBe("M");
+  });
+
+  it("still omits the flat and level when every part is absent", () => {
+    const res = formatAddressResponse("GANSW5", base);
+    expect(res.structured.flat).toBeUndefined();
+    expect(res.structured.level).toBeUndefined();
+  });
+});
+
+describe("short multi-line address for a prefix-only flat", () => {
+  it("is generated, with the prefix before the slash", () => {
+    const res = formatAddressResponse("GANSW6", { ...base, fnp: "A" });
+    expect(res.smla?.join(" ")).toContain("A/1 MACQUARIE");
+  });
+});

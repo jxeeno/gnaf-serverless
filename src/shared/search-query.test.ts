@@ -302,31 +302,31 @@ describe("parseSearchQuery", () => {
     it("resolves full form street type to exact match (last token)", () => {
       const r = parseSearchQuery("murray road")!;
       // ROAD is already the resolved full form — exact match, no wildcard
-      expect(r.ftsQuery).toBe('"MURRAY" AND ROAD');
+      expect(r.ftsQuery).toBe('"MURRAY" AND "ROAD"');
     });
 
     it("resolves abbreviation to exact full form + keeps original as quoted prefix (last token)", () => {
       const r = parseSearchQuery("murray rd")!;
       // RD → ROAD (exact), original "RD"* kept for prefix matching
-      expect(r.ftsQuery).toBe('"MURRAY" AND (ROAD OR "RD"*)');
+      expect(r.ftsQuery).toBe('"MURRAY" AND ("ROAD" OR "RD"*)');
     });
 
     it("resolves informal abbreviation AVE (last token)", () => {
       const r = parseSearchQuery("murray ave")!;
       // AVE → AVENUE (exact), original "AVE"* kept for prefix matching (e.g., AVALON)
-      expect(r.ftsQuery).toBe('"MURRAY" AND (AVENUE OR "AVE"*)');
+      expect(r.ftsQuery).toBe('"MURRAY" AND ("AVENUE" OR "AVE"*)');
     });
 
     it("resolves informal abbreviation CRES (last token)", () => {
       const r = parseSearchQuery("murray cres")!;
       // CRES → CRESCENT (exact), original "CRES"* kept
-      expect(r.ftsQuery).toBe('"MURRAY" AND (CRESCENT OR "CRES"*)');
+      expect(r.ftsQuery).toBe('"MURRAY" AND ("CRESCENT" OR "CRES"*)');
     });
 
     it("resolves informal abbreviation BLVD (last token)", () => {
       const r = parseSearchQuery("murray blvd")!;
       // BLVD → BOULEVARD (exact), original "BLVD"* kept
-      expect(r.ftsQuery).toBe('"MURRAY" AND (BOULEVARD OR "BLVD"*)');
+      expect(r.ftsQuery).toBe('"MURRAY" AND ("BOULEVARD" OR "BLVD"*)');
     });
 
     it("partial full-form prefix matches naturally", () => {
@@ -728,14 +728,14 @@ describe("scoreAddress", () => {
       ).toBe(200);
     });
 
-    it("same integer flat but different alpha prefix → 200", () => {
-      // B1 also has f=1, so integer matching gives 200
+    it("same integer flat but different alpha prefix → 90", () => {
+      // B1 also has f=1, but the query asked for A1: the street matches, the unit doesn't
       expect(
         scoreAddress(
           entry({ n: 173, f: 1, d: "UNIT B1, JAMES COURT BLK B, 173" }),
           parsed
         )
-      ).toBe(200);
+      ).toBe(90);
     });
 
     it("street match, different flat → 90", () => {
@@ -1258,6 +1258,7 @@ describe("computeHighlightRanges", () => {
     const display = "MURRAY RD, VILLAWOOD, NSW, 2163";
     const ranges = computeHighlightRanges(display, baseComponents, "murray 2163");
     expect(ranges).toContainEqual([0, 6]); // MURRAY
+    expect(ranges).toContainEqual([27, 31]); // 2163
   });
 
   it("highlights street suffix via synonym match (NORTH typed as N)", () => {
@@ -1434,5 +1435,84 @@ describe("exact street numbers rank above ranges", () => {
 
   it("does not penalise an entry whose n2 merely equals n", () => {
     expect(scoreAddress({ p: "x", d: "13", n: 13, n2: 13 }, parsed)).toBe(100);
+  });
+});
+
+describe("informal abbreviations and FTS quoting", () => {
+  it("resolves LN to LANE, which has no GNAF abbreviation pair", () => {
+    const r = parseSearchQuery("5 smith ln")!;
+    expect(r.ftsQuery).toBe('"SMITH" AND ("LANE" OR "LN"*)');
+  });
+
+  it("treats STE as a flat keyword, like SUITE", () => {
+    const ste = parseSearchQuery("ste 6 95 york st")!;
+    const suite = parseSearchQuery("suite 6 95 york st")!;
+    expect(ste.ftsQuery).toBe(suite.ftsQuery);
+    expect(ste.flatHint).toBe(6);
+    expect(ste.streetHint).toBe(95);
+  });
+
+  it("quotes resolved forms with punctuation, which FTS5 rejects as barewords", () => {
+    const r = parseSearchQuery("5 smith csac")!;
+    expect(r.ftsQuery).toBe('"SMITH" AND ("CUL-DE-SAC" OR "CSAC"*)');
+  });
+});
+
+describe("token positions", () => {
+  it("keeps a trailing keyword that is part of the street (SE as south-east, not SUITE)", () => {
+    const r = parseSearchQuery("5 smith rd se")!;
+    expect(r.ftsQuery).toContain('"SOUTH EAST"');
+    expect(r.streetHint).toBe(5);
+    expect(r.flatHint).toBeNull();
+  });
+
+  it("reads B in slash notation as the flat identifier, not BASEMENT", () => {
+    const r = parseSearchQuery("b/5 murray st")!;
+    expect(r.flatDisplayHint).toBe("B");
+    expect(r.levelHint).toBeNull();
+    expect(r.streetHint).toBe(5);
+  });
+
+  it("treats only the trailing copy of a repeated number as the postcode", () => {
+    const r = parseSearchQuery("2000 george st sydney nsw 2000")!;
+    expect(r.streetHint).toBe(2000);
+  });
+
+  it("keeps a street number equal to the unit number", () => {
+    const r = parseSearchQuery("unit 5 5 murray st")!;
+    expect(r.flatHint).toBe(5);
+    expect(r.streetHint).toBe(5);
+  });
+});
+
+describe("lot, unit and level scoring", () => {
+  const base = { sn: "LORNE" } as never;
+  const entry = (e: Partial<StreetAddressEntry>) => ({ ...(base as object), ...e }) as StreetAddressEntry;
+
+  it("keeps a multi-letter lot identifier out of the street query", () => {
+    const r = parseSearchQuery("lot 12ab lorne st")!;
+    expect(r.ftsQuery).not.toContain("12AB");
+    expect(r.lotDisplayHint).toBe("12AB");
+    expect(r.lotHint).toBe(12);
+  });
+
+  it("ranks the full alphanumeric lot above a lot with the same number", () => {
+    const parsed = parseSearchQuery("lot 12a lorne st")!;
+    const exact = scoreAddress(entry({ lt: 12, d: "LOT 12A" }), parsed);
+    const numberOnly = scoreAddress(entry({ lt: 12, d: "LOT 12" }), parsed);
+    expect(exact).toBe(200);
+    expect(numberOnly).toBeLessThan(exact);
+  });
+
+  it("still gives a plain lot number an exact match on the indexed lot", () => {
+    const parsed = parseSearchQuery("lot 12 lorne st")!;
+    expect(scoreAddress(entry({ lt: 12, n: 78, d: "78" }), parsed)).toBe(200);
+  });
+
+  it("scores an exact level above a substring match when there's no street number", () => {
+    const parsed = parseSearchQuery("level 10 york")!;
+    const level = scoreAddress(entry({ l: 10, n: 99, d: "LEVEL 10, 99" }), parsed);
+    const substring = scoreAddress(entry({ n: 110, d: "110" }), parsed);
+    expect(level).toBeGreaterThan(substring);
   });
 });

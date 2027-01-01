@@ -14,6 +14,8 @@ Serverless Australian address lookup API with autocomplete, powered by the [Geoc
 
 Autocomplete address search. Returns matching streets and scored addresses.
 
+`limit` is how many streets and how many addresses to return: a whole number, default `10`, capped at `50`. Any other value returns `400`.
+
 Supports:
 - Street name search: `macquarie street` or `macquarie st` (synonym expansion)
 - Street number: `1 macquarie st`

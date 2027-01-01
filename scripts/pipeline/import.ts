@@ -6,6 +6,7 @@ import {
   DUCKDB_PATH,
   GNAF_STATES,
 } from "./config.js";
+import { pathToFileURL } from "node:url";
 
 /**
  * Recursively find files matching a pattern in a directory.
@@ -128,6 +129,26 @@ export async function importGnaf(): Promise<DuckDBInstance> {
     "ADDRESS_ALIAS_TYPE_AUT",
     "PS_JOIN_TYPE_AUT",
   ];
+
+  // Every selected state must have every required table before anything is
+  // replaced. Otherwise a missing file (e.g. VIC's default geocodes) passes
+  // because another state's file exists, and the joins below drop that state.
+  const missing: string[] = [];
+  for (const table of stateTables) {
+    if (optionalTableColumns[table]) continue;
+    const names = new Set(
+      (await findPsvFiles(GNAF_EXTRACT_DIR, table)).map((f) => path.basename(f).toLowerCase())
+    );
+    for (const state of GNAF_STATES) {
+      const expected = `${state}_${table}_psv.psv`.toLowerCase();
+      if (!names.has(expected)) missing.push(expected);
+    }
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing G-NAF files for the selected states (${GNAF_STATES.join(", ")}): ${missing.join(", ")}`
+    );
+  }
 
   // Import state-specific tables (filtered by GNAF_STATES)
   for (const table of stateTables) {
@@ -440,7 +461,7 @@ export async function importGnaf(): Promise<DuckDBInstance> {
 }
 
 // Allow running directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   importGnaf()
     .then((instance) => {
       instance.closeSync();

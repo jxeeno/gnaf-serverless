@@ -156,24 +156,6 @@ function pointInPolygon(
 }
 
 /**
- * Decompress tile data based on the tile compression from the PMTiles header.
- */
-async function decompressTile(
-  data: ArrayBuffer,
-  compression: Compression
-): Promise<ArrayBuffer> {
-  if (compression === Compression.None || compression === Compression.Unknown) {
-    return data;
-  }
-  if (compression === Compression.Gzip) {
-    const ds = new DecompressionStream("gzip");
-    const stream = new Blob([data]).stream().pipeThrough(ds);
-    return new Response(stream).arrayBuffer();
-  }
-  throw new Error(`Unsupported tile compression: ${compression}`);
-}
-
-/**
  * Query a single PMTiles layer for features containing the given point.
  */
 async function querySingleLayer(
@@ -186,14 +168,14 @@ async function querySingleLayer(
   const cache = new ResolvedValueCache(64, false, decompress);
   const pmtiles = new PMTiles(source, cache, decompress);
 
-  const header = await pmtiles.getHeader();
   const { x, y, z } = latLngToTile(lat, lng, config.zoom);
 
+  // getZxy has already decompressed the tile with the decompress function
+  // above, using the archive's tile compression.
   const tileResponse = await pmtiles.getZxy(z, x, y);
   if (!tileResponse) return null;
 
-  const tileData = await decompressTile(tileResponse.data, header.tileCompression);
-  const tile = new VectorTile(new Protobuf(tileData));
+  const tile = new VectorTile(new Protobuf(tileResponse.data));
 
   const layer = tile.layers[config.layer];
   if (!layer) return null;
@@ -234,15 +216,25 @@ async function querySingleLayer(
 
 /**
  * Query all configured PMTiles layers for a given lat/lng.
- * Returns overlay results keyed by layer name.
- * Layers that fail or have no match are silently skipped.
+ * Returns overlay results keyed by layer name. Layers that fail or have no
+ * match are left out; `complete` says whether any failed.
  */
+export interface OverlayLookup {
+  overlays: Record<string, OverlayResult>;
+  /**
+   * False when the layer config couldn't be read or any layer's lookup failed
+   * (e.g. its PMTiles file isn't uploaded yet), as opposed to a point that
+   * simply has no feature. Callers shouldn't cache an incomplete answer.
+   */
+  complete: boolean;
+}
+
 export async function queryOverlays(
   bucket: R2Bucket,
   layersJson: string,
   lat: number,
   lng: number
-): Promise<Record<string, OverlayResult>> {
+): Promise<OverlayLookup> {
   let layers: PMTilesLayerConfig[];
   try {
     layers = JSON.parse(layersJson);
@@ -252,23 +244,33 @@ export async function queryOverlays(
       layers = JSON.parse(layersJson.replace(/\\"/g, '"'));
     } catch (e) {
       console.error("PMTiles: failed to parse PMTILES_LAYERS JSON:", e);
-      return {};
+      return { overlays: {}, complete: false };
     }
   }
 
-  if (!Array.isArray(layers) || layers.length === 0) return {};
+  // An empty list switches overlays off; anything else that isn't a list is a
+  // broken config, so the answer is incomplete.
+  if (!Array.isArray(layers)) {
+    console.error("PMTiles: PMTILES_LAYERS is not a JSON array");
+    return { overlays: {}, complete: false };
+  }
+  if (layers.length === 0) return { overlays: {}, complete: true };
 
   const results = await Promise.allSettled(
     layers.map((layer) => querySingleLayer(bucket, layer, lat, lng))
   );
 
   const overlays: Record<string, OverlayResult> = {};
+  let complete = true;
   for (let i = 0; i < layers.length; i++) {
     const result = results[i];
-    if (result.status === "fulfilled" && result.value) {
+    if (result.status === "rejected") {
+      complete = false;
+      console.error(`PMTiles: overlay ${layers[i].name} lookup failed:`, result.reason);
+    } else if (result.value) {
       overlays[layers[i].name] = result.value;
     }
   }
 
-  return overlays;
+  return { overlays, complete };
 }

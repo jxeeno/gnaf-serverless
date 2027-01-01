@@ -4,7 +4,7 @@ import { DuckDBInstance } from "@duckdb/node-api";
 import { GeometryType } from "flatgeobuf/lib/mjs/flat-geobuf/geometry-type.js";
 import { ColumnType } from "flatgeobuf/lib/mjs/flat-geobuf/column-type.js";
 import type { GeoIndexMetadata, ShardMetadata } from "../../src/shared/types.js";
-import { readFgbLayout } from "../../src/shared/fgb.js";
+import { lastIndexedFeatureEnd, readFgbLayout } from "../../src/shared/fgb.js";
 import {
   DATUM,
   DUCKDB_PATH,
@@ -14,6 +14,7 @@ import {
   GEO_INFO_PATH,
   SHARDS_DIR,
 } from "./config.js";
+import { pathToFileURL } from "node:url";
 
 /** Geographic CRS for each datum G-NAF is published in */
 const CRS_BY_DATUM: Record<string, string> = {
@@ -125,11 +126,16 @@ async function validate(expected: number, crs: string): Promise<GeoIndexMetadata
   const handle = await fsp.open(GEO_FGB_PATH, "r");
   try {
     const { size } = await handle.stat();
-    const { header, featuresOffset } = await readFgbLayout(async (offset, length) => {
+    const read = async (offset: number, length: number) => {
       const buf = Buffer.alloc(length);
-      await handle.read(buf, 0, length, offset);
+      const { bytesRead } = await handle.read(buf, 0, length, offset);
+      if (bytesRead < length) {
+        throw new Error(`Geo index ${GEO_FGB_PATH} ends at ${size} bytes, before ${offset + length}`);
+      }
       return buf.buffer.slice(buf.byteOffset, buf.byteOffset + length);
-    });
+    };
+    const layout = await readFgbLayout(read);
+    const { header, featuresOffset } = layout;
 
     const problems: string[] = [];
     if (header.featuresCount !== expected) {
@@ -151,6 +157,13 @@ async function validate(expected: number, crs: string): Promise<GeoIndexMetadata
     }
     if (featuresOffset >= size) {
       problems.push(`ends at ${size} bytes, before its features start (${featuresOffset})`);
+    } else if (header.indexNodeSize > 0) {
+      // A file cut short inside its features can still have a good header and
+      // feature count, so check the last feature the index points at is whole.
+      const lastEnd = await lastIndexedFeatureEnd(read, layout).catch(() => Infinity);
+      if (lastEnd > size) {
+        problems.push(`ends at ${size} bytes, inside its last feature`);
+      }
     }
     if (problems.length > 0) {
       throw new Error(`Geo index ${GEO_FGB_PATH} ${problems.join("; ")}`);
@@ -172,7 +185,7 @@ async function validate(expected: number, crs: string): Promise<GeoIndexMetadata
 }
 
 // Allow running directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   generateGeoIndex().catch((err) => {
     console.error(err);
     process.exit(1);
